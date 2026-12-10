@@ -1,6 +1,7 @@
 import type { ActionsContext, ActionContext, ActionParamValueContext } from '../generated/src/grammar/RuleFlowLanguageParser';
 import type { Visitor } from './Visitor';
 import type { Action } from '../types';
+import { interpolateActionParam, unescapeStringLiteralContent } from '../utils/interpolateActionParam';
 
 function stripQuotes(s: string): string {
   if (!s) return s;
@@ -19,7 +20,8 @@ export class ActionsVisitorTs {
     const result: Action[] = [];
     for (const a of actions) {
       const name = this.resolveActionName(a);
-      const params = this.resolveParams(a);
+      // send_email parameters are rendered as HTML: interpolated values are HTML-escaped
+      const params = this.resolveParams(a, name === 'send_email');
       result.push({ name, params });
     }
     return result;
@@ -40,7 +42,7 @@ export class ActionsVisitorTs {
     throw new Error(`Cannot find action name or identifier in ${action.text}`);
   }
 
-  private resolveParams(action: ActionContext): Record<string, string> {
+  private resolveParams(action: ActionContext, escapeHtml: boolean): Record<string, string> {
     const paramsCtx = action.action_params?.();
     if (!paramsCtx) return {};
 
@@ -49,16 +51,22 @@ export class ActionsVisitorTs {
     const out: Record<string, string> = {};
     for (const p of pairList) {
       const key = stripQuotes((p as any)._field_name?.text || '');
-      const value = this.evalActionParamValue((p as any)._field_value);
+      const value = this.evalActionParamValue((p as any)._field_value, escapeHtml);
       out[key] = value;
     }
     return out;
   }
 
-  private evalActionParamValue(fieldValue: ActionParamValueContext): string {
+  private evalActionParamValue(fieldValue: ActionParamValueContext, escapeHtml: boolean): string {
     if (!fieldValue) return '';
     const vv = fieldValue.validValue?.();
     if (vv) {
+      if (vv._string) {
+        // String literal: unescape it, then replace {{path}} placeholders with event values
+        const text = unescapeStringLiteralContent(stripQuotes(vv.text || ''));
+        return interpolateActionParam(text, this.evalVisitor.getData(), escapeHtml);
+      }
+      // Numbers, booleans, null, current date
       return stripQuotes(vv.text || '');
     }
     const vp = fieldValue.validProperty?.();
