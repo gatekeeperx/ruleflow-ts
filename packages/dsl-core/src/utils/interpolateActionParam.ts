@@ -13,6 +13,17 @@
 const PLACEHOLDER =
   /\{\{[ \t\n\x0B\f\r]*([a-zA-Z_][a-zA-Z_0-9]*(?:\.[a-zA-Z_][a-zA-Z_0-9]*)*)[ \t\n\x0B\f\r]*\}\}/g;
 
+/** Same pattern without the global flag, so `test` keeps no state between calls. */
+const PLACEHOLDER_ONCE = new RegExp(PLACEHOLDER.source);
+
+/**
+ * True when the text has at least one valid `{{path}}` placeholder. String literals without one keep the
+ * exact output they had before interpolation existed.
+ */
+export function hasPlaceholder(text: string): boolean {
+  return !!text && text.indexOf('{{') >= 0 && PLACEHOLDER_ONCE.test(text);
+}
+
 /**
  * Unescapes `\'` and `''` inside the content of a `string_literal` token (outer quotes already removed),
  * as defined by the `SQUOTA_STRING` lexer rule. Any other backslash sequence is kept as written.
@@ -60,10 +71,28 @@ function resolve(path: string, data: unknown): string {
       if (key === undefined) return '';
       current = current[key];
     }
-    return current == null ? '' : String(current);
+    return formatValue(current);
   } catch {
     return '';
   }
+}
+
+/**
+ * Writes an event value as text. Same output as Java `ActionParamInterpolator.formatValue`:
+ * null and undefined become an empty string, numbers use `String(n)` (`10`, `10.5`, `1e-7`),
+ * arrays and objects are written as JSON, and anything else uses `String(value)`.
+ */
+export function formatValue(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value) ?? '';
+    } catch {
+      return '';
+    }
+  }
+  return String(value);
 }
 
 /**
@@ -71,7 +100,7 @@ function resolve(path: string, data: unknown): string {
  *
  * - Keys are matched like property references in expressions: exact key first, then ignoring case.
  * - A missing path, a null value or a path that walks through a non-object value becomes an empty string.
- * - Values are written with `String(value)`.
+ * - Values are written with `formatValue`: scalars as text, arrays and objects as JSON.
  * - One single pass: placeholders inside inserted values are not interpolated again.
  * - Never throws.
  */
