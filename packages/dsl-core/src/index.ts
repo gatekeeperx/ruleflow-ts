@@ -11,3 +11,10 @@ export type {
   AstActionParam,
   AstReturn,
 } from './visitors/AstSerializer';
+export {
+  escapeHtmlValue,
+  formatValue,
+  hasPlaceholder,
+  interpolateActionParam,
+  unescapeStringLiteralContent,
+} from './utils/interpolateActionParam';

@@ -1,6 +1,11 @@
 import type { ActionsContext, ActionContext, ActionParamValueContext } from '../generated/src/grammar/RuleFlowLanguageParser';
 import type { Visitor } from './Visitor';
 import type { Action } from '../types';
+import {
+  hasPlaceholder,
+  interpolateActionParam,
+  unescapeStringLiteralContent,
+} from '../utils/interpolateActionParam';
 
 function stripQuotes(s: string): string {
   if (!s) return s;
@@ -9,6 +14,8 @@ function stripQuotes(s: string): string {
   }
   return s;
 }
+
+const SEND_EMAIL_HTML_PARAM = 'content';
 
 export class ActionsVisitorTs {
   constructor(private readonly evalVisitor: Visitor) {}
@@ -19,7 +26,7 @@ export class ActionsVisitorTs {
     const result: Action[] = [];
     for (const a of actions) {
       const name = this.resolveActionName(a);
-      const params = this.resolveParams(a);
+      const params = this.resolveParams(a, name === 'send_email');
       result.push({ name, params });
     }
     return result;
@@ -40,7 +47,7 @@ export class ActionsVisitorTs {
     throw new Error(`Cannot find action name or identifier in ${action.text}`);
   }
 
-  private resolveParams(action: ActionContext): Record<string, string> {
+  private resolveParams(action: ActionContext, isSendEmail: boolean): Record<string, string> {
     const paramsCtx = action.action_params?.();
     if (!paramsCtx) return {};
 
@@ -49,17 +56,26 @@ export class ActionsVisitorTs {
     const out: Record<string, string> = {};
     for (const p of pairList) {
       const key = stripQuotes((p as any)._field_name?.text || '');
-      const value = this.evalActionParamValue((p as any)._field_value);
+      // Only the send_email body is rendered as HTML: its interpolated values are HTML-escaped
+      const escapeHtml = isSendEmail && key === SEND_EMAIL_HTML_PARAM;
+      const value = this.evalActionParamValue((p as any)._field_value, escapeHtml);
       out[key] = value;
     }
     return out;
   }
 
-  private evalActionParamValue(fieldValue: ActionParamValueContext): string {
+  private evalActionParamValue(fieldValue: ActionParamValueContext, escapeHtml: boolean): string {
     if (!fieldValue) return '';
     const vv = fieldValue.validValue?.();
     if (vv) {
-      return stripQuotes(vv.text || '');
+      const raw = vv.text || '';
+      if (vv._string && hasPlaceholder(raw)) {
+        // String literal with {{path}} placeholders: unescape it, then replace them with event values
+        const text = unescapeStringLiteralContent(stripQuotes(raw));
+        return interpolateActionParam(text, this.evalVisitor.getData(), escapeHtml);
+      }
+      // Numbers, booleans, null, current date and string literals without placeholders: unchanged since 0.10.0
+      return stripQuotes(raw);
     }
     const vp = fieldValue.validProperty?.();
     if (vp) {
